@@ -1,4 +1,4 @@
-From 9cde47778397bf199dddd14b68a44a620b84212e Mon Sep 17 00:00:00 2001
+From 8a45b93f7d4f9f7177518c26ffeeab7507cb12ce Mon Sep 17 00:00:00 2001
 From: "suricata.lu" <suricata.lu@gmail.com>
 Date: Tue, 26 May 2026 16:19:08 +0800
 Subject: [PATCH] imx8mp_evk: Add RAUC A/B support but default not enabled
@@ -8,9 +8,11 @@ Subject: [PATCH] imx8mp_evk: Add RAUC A/B support but default not enabled
 - Add BOOT_ORDER / BOOT_A_LEFT / BOOT_B_LEFT defaults in board env
 - Add do_ecu150v2_rauc_boot() C function: validate BOOT_ORDER, clamp
   LEFT counters, build fixed bootargs, ext4load + booti
-- In board_late_init(), force bootcmd = "run sr_ir_v2_cmd; run
-  ecu150v2_boot" on every boot so saved env can never inject a
-  different boot path.
+- In board_late_init(), force bootcmd = "ecu150v2_boot" on every boot
+  so saved env can never inject a different boot path.
+- Set opteeoverlay=yes right before booti, so U-Boot applies the DT
+  overlay that OP-TEE generates. Without it Linux probes CAAM job ring
+  jr@3000, which OP-TEE owns, and caam_jr fails with error -5.
 
 Upstream-Status: Inappropriate [not-applicable]
 ---
@@ -19,7 +21,7 @@ Upstream-Status: Inappropriate [not-applicable]
  2 files changed, 183 insertions(+)
 
 diff --git a/board/freescale/imx8mp_evk/imx8mp_evk.c b/board/freescale/imx8mp_evk/imx8mp_evk.c
-index 306c8377edd..872b08859ff 100644
+index 306c8377edd..9d8bbbb15d5 100644
 --- a/board/freescale/imx8mp_evk/imx8mp_evk.c
 +++ b/board/freescale/imx8mp_evk/imx8mp_evk.c
 @@ -31,6 +31,7 @@
@@ -69,6 +71,14 @@ index 306c8377edd..872b08859ff 100644
 +	if (run_command(cmd, 0))
 +		return -1;
 +
++	/*
++	 * Let booti merge the DT overlay that OP-TEE built at boot. The overlay
++	 * disables CAAM job ring jr@3000, which OP-TEE owns, and reserves the
++	 * OP-TEE memory. Set it on every boot: older U-Boot versions stored
++	 * opteeoverlay=no in the saved environment.
++	 */
++	env_set("opteeoverlay", "yes");
++
 +	snprintf(cmd, sizeof(cmd), "booti 0x%lx - 0x%lx",
 +		 BOOT_KERNEL_ADDR, BOOT_FDT_ADDR);
 +	return run_command(cmd, 0);
@@ -79,8 +89,6 @@ index 306c8377edd..872b08859ff 100644
 +{
 +	unsigned int mmc_dev = (unsigned int)mmc_get_env_dev();
 +	unsigned int part = 1;   /* single rootfs partition (mmcblkXp1) */
-+
-+	(void)run_command("run sr_ir_v2_cmd", 0);
 +
 +	printf("BOOT: single-rootfs mode, booting root=mmcblk%up%u (A/B disabled)\n",
 +	       mmc_dev, part);
@@ -152,12 +160,6 @@ index 306c8377edd..872b08859ff 100644
 +	char order_buf[8];
 +	const struct rauc_slot *slot;
 +	int i, n;
-+
-+	/*
-+	 * Preserve NXP i.MX8MP silicon-revision / DT fixup. Ignore failure so an
-+	 * undefined sr_ir_v2_cmd never bricks boot.
-+	 */
-+	(void)run_command("run sr_ir_v2_cmd", 0);
 +
 +	order = env_get("BOOT_ORDER");
 +	if (!order || !*order || strlen(order) >= sizeof(order_buf)) {
